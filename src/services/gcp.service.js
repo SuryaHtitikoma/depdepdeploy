@@ -1,22 +1,22 @@
-const crypto = require('crypto');
-const { Storage } = require('@google-cloud/storage');
-const { GoogleGenAI } = require('@google/genai');
-const { PubSub } = require('@google-cloud/pubsub');
-const { BigQuery } = require('@google-cloud/bigquery');
+const crypto = require("crypto");
+const { Storage } = require("@google-cloud/storage");
+const { GoogleGenAI } = require("@google/genai");
+const { PubSub } = require("@google-cloud/pubsub");
+const { BigQuery } = require("@google-cloud/bigquery");
 
 // Konfigurasi GCP dengan fallback aman untuk lingkungan lokal
-const GCP_PROJECT_ID = process.env.GCP_PROJECT_ID || 'invenkraft-gcp';
-const GCP_LOCATION = process.env.GCP_LOCATION || 'asia-southeast2';
-const GCS_BUCKET_NAME = process.env.GCS_BUCKET_NAME || 'invenkraft-invoices';
-const PUBSUB_TOPIC_NAME = process.env.PUBSUB_TOPIC_NAME || 'stock-events';
-const BQ_DATASET_ID = process.env.BQ_DATASET_ID || 'invenkraft_dw';
-const BQ_TABLE_ID = process.env.BQ_TABLE_ID || 'stock_movements';
+const GCP_PROJECT_ID = process.env.GCP_PROJECT_ID || "invenkraft-gcp";
+const GCP_LOCATION = process.env.GCP_LOCATION || "asia-southeast2";
+const GCS_BUCKET_NAME = process.env.GCS_BUCKET_NAME || "invenkraft-invoices";
+const PUBSUB_TOPIC_NAME = process.env.PUBSUB_TOPIC_NAME || "stock-events";
+const BQ_DATASET_ID = process.env.BQ_DATASET_ID || "invenkraft_dw";
+const BQ_TABLE_ID = process.env.BQ_TABLE_ID || "stock_movements";
 
 const ALLOWED_MIME_TYPES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'application/pdf'
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "application/pdf",
 ]);
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
 
@@ -35,14 +35,14 @@ function getStorageClient() {
 
 function getGenAIClient() {
   if (!genAIClient) {
-    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    const apiKey = (process.env.GEMINI_API_KEY || "").trim();
     if (apiKey) {
       genAIClient = new GoogleGenAI({ apiKey });
     } else {
       genAIClient = new GoogleGenAI({
         vertexai: true,
         project: GCP_PROJECT_ID,
-        location: GCP_LOCATION
+        location: GCP_LOCATION,
       });
     }
   }
@@ -71,22 +71,28 @@ function getBigQueryClient() {
 async function uploadInvoiceToGCS(file) {
   try {
     if (!file || !file.buffer) {
-      console.warn('[GCP GCS WARNING] File buffer tidak tersedia untuk diunggah.');
+      console.warn(
+        "[GCP GCS WARNING] File buffer tidak tersedia untuk diunggah.",
+      );
       return null;
     }
 
     if (!ALLOWED_MIME_TYPES.has(file.mimetype)) {
-      console.warn(`[GCP GCS WARNING] Tipe file tidak didukung: ${file.mimetype}`);
+      console.warn(
+        `[GCP GCS WARNING] Tipe file tidak didukung: ${file.mimetype}`,
+      );
       return null;
     }
 
     if (file.size > MAX_FILE_SIZE_BYTES) {
-      console.warn(`[GCP GCS WARNING] Ukuran file melebihi batas 10MB (${file.size} bytes).`);
+      console.warn(
+        `[GCP GCS WARNING] Ukuran file melebihi batas 10MB (${file.size} bytes).`,
+      );
       return null;
     }
 
-    const safeFilename = (file.originalname || 'invoice')
-      .replace(/[^a-zA-Z0-9._-]/g, '_')
+    const safeFilename = (file.originalname || "invoice")
+      .replace(/[^a-zA-Z0-9._-]/g, "_")
       .toLowerCase();
     const destination = `invoices/${Date.now()}-${safeFilename}`;
 
@@ -96,16 +102,18 @@ async function uploadInvoiceToGCS(file) {
 
     await gcsFile.save(file.buffer, {
       metadata: {
-        contentType: file.mimetype
+        contentType: file.mimetype,
       },
-      resumable: false
+      resumable: false,
     });
 
     const publicUrl = `https://storage.googleapis.com/${GCS_BUCKET_NAME}/${destination}`;
     console.log(`[GCP GCS] Nota berhasil diunggah: ${publicUrl}`);
     return publicUrl;
   } catch (error) {
-    console.warn(`[GCP GCS WARNING] Gagal mengunggah nota ke GCS (mode lokal/tanpa kredensial?): ${error.message}`);
+    console.warn(
+      `[GCP GCS WARNING] Gagal mengunggah nota ke GCS (mode lokal/tanpa kredensial?): ${error.message}`,
+    );
     return null;
   }
 }
@@ -120,7 +128,7 @@ async function uploadInvoiceToGCS(file) {
 async function scanInvoiceWithAI(fileBuffer, mimeType) {
   try {
     if (!fileBuffer || !mimeType) {
-      console.warn('[GCP GENAI WARNING] Buffer atau MIME type nota kosong.');
+      console.warn("[GCP GENAI WARNING] Buffer atau MIME type nota kosong.");
       return null;
     }
 
@@ -143,50 +151,98 @@ Aturan:
 - Jika harga jual tidak tertera di nota, estimasikan selling_price sekitar 20-25% di atas purchase_price.
 - unit gunakan salah satu dari: pcs, unit, box, lusin, roll, pack, set.`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: [
-        prompt,
-        {
-          inlineData: {
-            data: fileBuffer.toString('base64'),
-            mimeType
+    const modelsToTry = [
+      ...new Set([
+        process.env.GEMINI_MODEL || 'gemini-3.8-flash',
+        'gemini-3.8-flash-lite',
+        'gemini-3.0-flash',
+      ]),
+    ];
+
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const maxRetries = 2;
+    let lastError = null;
+
+    for (const modelName of modelsToTry) {
+      for (let attempt = 0; attempt <= maxRetries; attempt++) {
+        try {
+          const response = await ai.models.generateContent({
+            model: modelName,
+            contents: [
+              prompt,
+              {
+                inlineData: {
+                  data: fileBuffer.toString("base64"),
+                  mimeType,
+                },
+              },
+            ],
+            config: {
+              responseMimeType: "application/json",
+              temperature: 0.1,
+            },
+          });
+
+          const rawText = response?.text;
+
+          if (!rawText) {
+            throw new Error(`Respons Gemini AI kosong dari model ${modelName}.`);
           }
+
+          const cleanedJson = rawText
+            .replace(/^```json\s*/i, "")
+            .replace(/^```\s*/i, "")
+            .replace(/\s*```$/i, "")
+            .trim();
+
+          const parsed = JSON.parse(cleanedJson);
+
+          return {
+            sku: parsed.sku ? String(parsed.sku).trim().toUpperCase() : "",
+            name: parsed.name ? String(parsed.name).trim() : "",
+            category: parsed.category ? String(parsed.category).trim() : "",
+            purchase_price: Number(parsed.purchase_price) || 0,
+            selling_price: Number(parsed.selling_price) || 0,
+            stock: parseInt(parsed.stock, 10) || 0,
+            unit: parsed.unit ? String(parsed.unit).trim().toLowerCase() : "pcs",
+            description: parsed.description ? String(parsed.description).trim() : "",
+          };
+        } catch (err) {
+          lastError = err;
+          const status = err?.status || err?.code;
+          const msg = String(err?.message || "");
+          const isTransient =
+            status === 503 ||
+            status === 429 ||
+            msg.includes("503") ||
+            msg.includes("429") ||
+            msg.includes("UNAVAILABLE") ||
+            msg.includes("RESOURCE_EXHAUSTED");
+
+          if (isTransient && attempt < maxRetries) {
+            console.warn(
+              `[GCP GENAI RETRY] Model '${modelName}' error (${status || "503/429"}), retry ke-${attempt + 1} dalam 1.5 detik...`,
+            );
+            await sleep(1500);
+            continue;
+          }
+
+          console.warn(
+            `[GCP GENAI FALLBACK] Model '${modelName}' gagal: ${msg}`,
+          );
+          break;
         }
-      ],
-      config: {
-        responseMimeType: 'application/json',
-        temperature: 0.1
       }
-    });
-
-    const rawText = response?.text;
-
-    if (!rawText) {
-      console.warn('[GCP GENAI WARNING] Respons Gemini AI kosong.');
-      return null;
     }
 
-    const cleanedJson = rawText
-      .replace(/^```json\s*/i, '')
-      .replace(/^```\s*/i, '')
-      .replace(/\s*```$/i, '')
-      .trim();
-
-    const parsed = JSON.parse(cleanedJson);
-
-    return {
-      sku: parsed.sku ? String(parsed.sku).trim().toUpperCase() : '',
-      name: parsed.name ? String(parsed.name).trim() : '',
-      category: parsed.category ? String(parsed.category).trim() : '',
-      purchase_price: Number(parsed.purchase_price) || 0,
-      selling_price: Number(parsed.selling_price) || 0,
-      stock: parseInt(parsed.stock, 10) || 0,
-      unit: parsed.unit ? String(parsed.unit).trim().toLowerCase() : 'pcs',
-      description: parsed.description ? String(parsed.description).trim() : ''
-    };
+    console.warn(
+      `[GCP GENAI WARNING] Seluruh model (${modelsToTry.join(", ")}) gagal memindai nota. Error terakhir: ${lastError?.message || "Unknown error"}`,
+    );
+    return null;
   } catch (error) {
-    console.warn(`[GCP GENAI WARNING] Gagal memindai nota dengan Gemini (mode lokal/tanpa kredensial?): ${error.message}`);
+    console.warn(
+      `[GCP GENAI WARNING] Gagal memindai nota dengan Gemini (mode lokal/tanpa kredensial?): ${error.message}`,
+    );
     return null;
   }
 }
@@ -204,15 +260,19 @@ async function publishStockEvent(eventType, payload) {
     const messagePayload = {
       eventType,
       timestamp: new Date().toISOString(),
-      payload
+      payload,
     };
 
     const dataBuffer = Buffer.from(JSON.stringify(messagePayload));
     const messageId = await topic.publishMessage({ data: dataBuffer });
-    console.log(`[GCP PUBSUB] Event '${eventType}' dipublikasikan (ID: ${messageId})`);
+    console.log(
+      `[GCP PUBSUB] Event '${eventType}' dipublikasikan (ID: ${messageId})`,
+    );
     return messageId;
   } catch (error) {
-    console.warn(`[GCP PUBSUB WARNING] Gagal mempublikasikan event '${eventType}': ${error.message}`);
+    console.warn(
+      `[GCP PUBSUB WARNING] Gagal mempublikasikan event '${eventType}': ${error.message}`,
+    );
     return null;
   }
 }
@@ -227,14 +287,20 @@ async function logToBigQuery(row) {
     const bigquery = getBigQueryClient();
     const formattedRow = {
       event_id: row.event_id || crypto.randomUUID(),
-      event_type: row.event_type || 'UNKNOWN',
-      sku: row.sku || '',
-      product_name: row.product_name || '',
-      stock_before: Number.isFinite(Number(row.stock_before)) ? parseInt(row.stock_before, 10) : 0,
-      stock_after: Number.isFinite(Number(row.stock_after)) ? parseInt(row.stock_after, 10) : 0,
-      total_value: Number.isFinite(Number(row.total_value)) ? Number(row.total_value) : 0,
+      event_type: row.event_type || "UNKNOWN",
+      sku: row.sku || "",
+      product_name: row.product_name || "",
+      stock_before: Number.isFinite(Number(row.stock_before))
+        ? parseInt(row.stock_before, 10)
+        : 0,
+      stock_after: Number.isFinite(Number(row.stock_after))
+        ? parseInt(row.stock_after, 10)
+        : 0,
+      total_value: Number.isFinite(Number(row.total_value))
+        ? Number(row.total_value)
+        : 0,
       invoice_url: row.invoice_url || null,
-      created_at: row.created_at || new Date().toISOString()
+      created_at: row.created_at || new Date().toISOString(),
     };
 
     await bigquery
@@ -242,10 +308,14 @@ async function logToBigQuery(row) {
       .table(BQ_TABLE_ID)
       .insert([formattedRow]);
 
-    console.log(`[GCP BIGQUERY] Log '${formattedRow.event_type}' untuk SKU '${formattedRow.sku}' tercatat.`);
+    console.log(
+      `[GCP BIGQUERY] Log '${formattedRow.event_type}' untuk SKU '${formattedRow.sku}' tercatat.`,
+    );
     return true;
   } catch (error) {
-    console.warn(`[GCP BIGQUERY WARNING] Gagal streaming insert ke BigQuery: ${error.message}`);
+    console.warn(
+      `[GCP BIGQUERY WARNING] Gagal streaming insert ke BigQuery: ${error.message}`,
+    );
     return false;
   }
 }
@@ -254,5 +324,5 @@ module.exports = {
   uploadInvoiceToGCS,
   scanInvoiceWithAI,
   publishStockEvent,
-  logToBigQuery
+  logToBigQuery,
 };
