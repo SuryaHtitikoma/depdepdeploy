@@ -85,6 +85,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   const prodMinStock = document.getElementById('prod-min-stock');
   const prodUnit = document.getElementById('prod-unit');
   const prodDesc = document.getElementById('prod-desc');
+  const prodInvoiceFile = document.getElementById('prod-invoice-file');
+  const btnScanInvoice = document.getElementById('btn-scan-invoice');
+  const spinnerScanInvoice = document.getElementById('spinner-scan-invoice');
+  const prodInvoiceUrl = document.getElementById('prod-invoice-url');
   const hintPurchasePreview = document.getElementById('hint-purchase-preview');
   const hintSellingPreview = document.getElementById('hint-selling-preview');
 
@@ -245,6 +249,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           <div class="td-product-name">
             <span>${escapeHtml(p.name)}</span>
             ${p.description ? `<span class="td-product-desc" title="${escapeHtml(p.description)}">${escapeHtml(p.description)}</span>` : ''}
+            ${p.invoice_url ? `<a href="${escapeHtml(p.invoice_url)}" target="_blank" rel="noopener noreferrer" class="badge-invoice-link" title="Buka bukti nota supplier di GCS">📄 Lihat Nota</a>` : ''}
           </div>
         </td>
         <td>
@@ -437,6 +442,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   function openAddModal() {
     formProduct.reset();
     prodId.value = '';
+    prodInvoiceFile.value = '';
+    prodInvoiceUrl.value = '';
     modalProductTitle.textContent = 'Tambah Produk Baru ke Inventaris';
     btnSubmitProduct.querySelector('.btn-text').textContent = 'Simpan Produk';
     hintPurchasePreview.textContent = 'Rp 0';
@@ -466,6 +473,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         prodMinStock.value = p.min_stock;
         prodUnit.value = p.unit || 'pcs';
         prodDesc.value = p.description || '';
+        prodInvoiceFile.value = '';
+        prodInvoiceUrl.value = p.invoice_url || '';
 
         modalProductTitle.textContent = `Edit Produk: ${p.name} (${p.sku})`;
         btnSubmitProduct.querySelector('.btn-text').textContent = 'Perbarui Produk';
@@ -480,6 +489,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   function closeProductModal() {
     modalProduct.classList.remove('is-open');
     formProduct.reset();
+    prodInvoiceFile.value = '';
+    prodInvoiceUrl.value = '';
     clearFormErrors();
   }
 
@@ -500,6 +511,60 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.querySelectorAll('.form-group').forEach(grp => grp.classList.remove('has-error'));
   }
 
+  // AI Scan Nota Supplier (GCS + Vertex AI Gemini)
+  btnScanInvoice.addEventListener('click', async () => {
+    const file = prodInvoiceFile.files[0];
+    if (!file) {
+      showToast('Pilih File Nota', 'Silakan pilih foto atau PDF nota supplier terlebih dahulu.', 'warning');
+      prodInvoiceFile.focus();
+      return;
+    }
+
+    const formData = new FormData();
+    formData.append('invoice_file', file);
+
+    btnScanInvoice.disabled = true;
+    spinnerScanInvoice.style.display = 'inline-block';
+
+    try {
+      const res = await api.upload('/products/scan-invoice', formData);
+      if (res.success && res.data) {
+        const { invoice_url, extracted_data } = res.data;
+
+        if (invoice_url) {
+          prodInvoiceUrl.value = invoice_url;
+        }
+
+        if (extracted_data) {
+          if (extracted_data.sku) prodSku.value = extracted_data.sku;
+          if (extracted_data.name) prodName.value = extracted_data.name;
+          if (extracted_data.category) prodCategory.value = extracted_data.category;
+          if (extracted_data.purchase_price !== undefined) prodPurchasePrice.value = extracted_data.purchase_price;
+          if (extracted_data.selling_price !== undefined) prodSellingPrice.value = extracted_data.selling_price;
+          if (extracted_data.stock !== undefined) prodStock.value = extracted_data.stock;
+          if (extracted_data.description) prodDesc.value = extracted_data.description;
+
+          if (extracted_data.unit) {
+            const unitExists = Array.from(prodUnit.options).some(opt => opt.value === extracted_data.unit);
+            if (unitExists) prodUnit.value = extracted_data.unit;
+          }
+
+          updatePriceHints();
+          showToast('Scan Nota Berhasil', 'Data produk otomatis terisi dari hasil ekstraksi Vertex AI.', 'success');
+        } else {
+          showToast('Nota Diunggah', res.message || 'Nota tersimpan ke GCS, silakan lengkapi form secara manual.', 'info');
+        }
+      } else {
+        showToast('Gagal Scan Nota', res.message || 'Tidak dapat memproses nota.', 'error');
+      }
+    } catch (err) {
+      showToast('Scan Gagal', err.message || 'Terjadi kesalahan saat memindai nota.', 'error');
+    } finally {
+      btnScanInvoice.disabled = false;
+      spinnerScanInvoice.style.display = 'none';
+    }
+  });
+
   // Submit Product (Create / Update)
   formProduct.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -517,7 +582,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       stock: parseInt(prodStock.value, 10) || 0,
       min_stock: parseInt(prodMinStock.value, 10) || 5,
       unit: prodUnit.value,
-      description: prodDesc.value.trim()
+      description: prodDesc.value.trim(),
+      invoice_url: prodInvoiceUrl.value.trim() || null
     };
 
     // Client Validation

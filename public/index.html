@@ -234,6 +234,38 @@
         <div class="modal-body">
           <input type="hidden" id="prod-id" name="id">
 
+          <!-- AI Scan & Upload Nota Supplier (GCS + Vertex AI) -->
+          <div class="invoice-scan-box">
+            <div class="invoice-scan-header">
+              <span class="invoice-scan-title">📄 Upload &amp; AI Scan Nota Supplier (GCS + Vertex AI)</span>
+              <span class="form-hint">JPG, PNG, WEBP, PDF (maks. 10MB)</span>
+            </div>
+            <div class="invoice-scan-controls">
+              <input
+                type="file"
+                id="prod-invoice-file"
+                accept="image/*,application/pdf"
+                class="form-input invoice-file-input"
+              >
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-scan-invoice">
+                <span class="btn-text">✨ Scan Nota dengan AI</span>
+                <span class="spinner spinner-sm" id="spinner-scan-invoice" style="display: none;" aria-hidden="true"></span>
+              </button>
+            </div>
+            <div class="invoice-url-row" style="margin-top: 0.5rem;">
+              <label for="prod-invoice-url" class="form-hint" style="display: block; margin-bottom: 0.2rem;">URL Nota Tersimpan (GCS):</label>
+              <input
+                type="text"
+                id="prod-invoice-url"
+                name="invoice_url"
+                class="form-input text-mono"
+                style="font-size: 0.78rem; padding: 0.35rem 0.6rem; background-color: var(--bg-subtle);"
+                placeholder="Otomatis terisi setelah scan/upload nota ke GCS..."
+                readonly
+              >
+            </div>
+          </div>
+
           <!-- Row 1: SKU & Nama -->
           <div class="form-grid-2">
             <div class="form-group" id="grp-prod-sku">

@@ -1098,6 +1098,69 @@ p  { color: var(--text-secondary); }
 }
 
 /* ==========================================================================
+   GCP INVOICE SCAN & BADGE (Industrial Precision)
+   ========================================================================== */
+.invoice-scan-box {
+  background-color: var(--bg-subtle);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--border-radius-sm);
+  padding: 0.85rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.invoice-scan-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.invoice-scan-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.invoice-scan-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.invoice-file-input {
+  flex: 1;
+  min-width: 200px;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.82rem;
+  background-color: var(--bg-surface);
+}
+
+.badge-invoice-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-top: 0.3rem;
+  padding: 0.15rem 0.45rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--status-info-text);
+  background-color: var(--status-info-bg);
+  border: 1px solid var(--status-info-border);
+  border-radius: var(--border-radius-sm);
+  text-decoration: none;
+  width: fit-content;
+  transition: background-color var(--transition-fast);
+}
+
+.badge-invoice-link:hover {
+  background-color: #dbeafe;
+  text-decoration: underline;
+}
+
+/* ==========================================================================
    AUTHENTICATION PAGE SPECIFIC STYLES
    ========================================================================== */
 .auth-page {

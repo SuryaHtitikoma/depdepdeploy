@@ -37,6 +37,7 @@ CREATE TABLE `products` (
   `min_stock` INT NOT NULL DEFAULT 5,
   `unit` VARCHAR(20) NOT NULL DEFAULT 'pcs',
   `description` TEXT NULL,
+  `invoice_url` VARCHAR(512) NULL,
   `created_by` INT NULL,
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

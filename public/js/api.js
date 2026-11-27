@@ -47,8 +47,10 @@ async function request(endpoint, options = {}) {
   const url = `${API_BASE_URL}${endpoint}`;
   const token = Storage.getToken();
 
+  const isFormData = options.body instanceof FormData;
+
   const headers = {
-    'Content-Type': 'application/json',
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
     ...(options.headers || {})
   };
 
@@ -61,7 +63,7 @@ async function request(endpoint, options = {}) {
     headers
   };
 
-  if (config.body && typeof config.body === 'object' && !(config.body instanceof FormData)) {
+  if (config.body && typeof config.body === 'object' && !isFormData) {
     config.body = JSON.stringify(config.body);
   }
 
@@ -99,6 +101,7 @@ const api = {
     return request(query ? `${endpoint}?${query}` : endpoint, { method: 'GET' });
   },
   post: (endpoint, body) => request(endpoint, { method: 'POST', body }),
+  upload: (endpoint, formData) => request(endpoint, { method: 'POST', body: formData }),
   put: (endpoint, body) => request(endpoint, { method: 'PUT', body }),
   delete: (endpoint) => request(endpoint, { method: 'DELETE' })
 };

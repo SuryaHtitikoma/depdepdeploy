@@ -1,4 +1,54 @@
 const { pool } = require('../config/db');
+const {
+  uploadInvoiceToGCS,
+  scanInvoiceWithAI,
+  publishStockEvent,
+  logToBigQuery
+} = require('../services/gcp.service');
+
+/**
+ * Helper asinkron untuk mengirim event Pub/Sub dan log BigQuery
+ * Tidak memblokir response HTTP dan aman jika kredensial GCP belum diset
+ */
+function emitProductTelemetry(eventType, product, stockBefore, userId = null) {
+  const stockAfter = parseInt(product.stock, 10) || 0;
+  const purchasePrice = parseFloat(product.purchase_price) || 0;
+  const minStock = parseInt(product.min_stock, 10) || 0;
+
+  publishStockEvent(eventType, {
+    product_id: product.id,
+    sku: product.sku,
+    name: product.name,
+    category: product.category,
+    stock_before: stockBefore,
+    stock_after: stockAfter,
+    min_stock: minStock,
+    invoice_url: product.invoice_url || null,
+    actor_id: userId
+  }).catch(() => {});
+
+  logToBigQuery({
+    event_type: eventType,
+    sku: product.sku,
+    product_name: product.name,
+    stock_before: stockBefore,
+    stock_after: stockAfter,
+    total_value: stockAfter * purchasePrice,
+    invoice_url: product.invoice_url || null,
+    created_at: new Date().toISOString()
+  }).catch(() => {});
+
+  if (stockAfter <= minStock) {
+    publishStockEvent('LOW_STOCK_ALERT', {
+      product_id: product.id,
+      sku: product.sku,
+      name: product.name,
+      stock: stockAfter,
+      min_stock: minStock,
+      status: stockAfter === 0 ? 'out_of_stock' : 'low_stock'
+    }).catch(() => {});
+  }
+}
 
 /**
  * Mengambil Ringkasan Statistik Inventaris (Dashboard Metrics)
@@ -119,6 +169,7 @@ async function getAll(req, res) {
         p.min_stock,
         p.unit,
         p.description,
+        p.invoice_url,
         p.created_at,
         p.updated_at,
         u.full_name AS created_by_name,
@@ -215,7 +266,8 @@ async function create(req, res) {
       stock = 0,
       min_stock = 5,
       unit = 'pcs',
-      description = ''
+      description = '',
+      invoice_url = null
     } = req.body;
 
     // Validasi field wajib
@@ -248,8 +300,8 @@ async function create(req, res) {
 
     const [result] = await pool.query(`
       INSERT INTO products 
-      (sku, name, category, purchase_price, selling_price, stock, min_stock, unit, description, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (sku, name, category, purchase_price, selling_price, stock, min_stock, unit, description, invoice_url, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `, [
       sku,
       name.trim(),
@@ -260,10 +312,14 @@ async function create(req, res) {
       parseInt(min_stock, 10) || 5,
       (unit || 'pcs').trim().toLowerCase(),
       description ? description.trim() : null,
+      invoice_url && String(invoice_url).trim() ? String(invoice_url).trim() : null,
       createdBy
     ]);
 
     const [newProduct] = await pool.query('SELECT * FROM products WHERE id = ?', [result.insertId]);
+
+    // Publikasikan event ke Cloud Pub/Sub & log ke BigQuery secara asinkron
+    emitProductTelemetry('PRODUCT_CREATED', newProduct[0], 0, createdBy);
 
     return res.status(201).json({
       success: true,
@@ -295,7 +351,8 @@ async function update(req, res) {
       stock,
       min_stock,
       unit,
-      description
+      description,
+      invoice_url
     } = req.body;
 
     // Periksa keberadaan produk
@@ -340,7 +397,8 @@ async function update(req, res) {
         stock = ?,
         min_stock = ?,
         unit = ?,
-        description = ?
+        description = ?,
+        invoice_url = ?
       WHERE id = ?
     `, [
       updatedSku,
@@ -352,10 +410,15 @@ async function update(req, res) {
       min_stock !== undefined ? parseInt(min_stock, 10) : current.min_stock,
       (unit ? unit.trim().toLowerCase() : current.unit),
       description !== undefined ? description.trim() : current.description,
+      invoice_url !== undefined ? (invoice_url && String(invoice_url).trim() ? String(invoice_url).trim() : null) : current.invoice_url,
       id
     ]);
 
     const [updatedRow] = await pool.query('SELECT * FROM products WHERE id = ?', [id]);
+
+    // Publikasikan event perubahan stok ke Cloud Pub/Sub & log ke BigQuery secara asinkron
+    const actorId = req.user ? req.user.id : null;
+    emitProductTelemetry('PRODUCT_UPDATED', updatedRow[0], current.stock, actorId);
 
     return res.status(200).json({
       success: true,
@@ -402,11 +465,56 @@ async function remove(req, res) {
   }
 }
 
+/**
+ * Upload Nota Supplier ke GCS & Ekstrak Data Produk dengan Vertex AI Gemini
+ * POST /api/products/scan-invoice
+ */
+async function scanInvoice(req, res) {
+  try {
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        message: 'File nota (invoice_file) wajib diunggah.'
+      });
+    }
+
+    const [invoiceUrl, extractedData] = await Promise.all([
+      uploadInvoiceToGCS(req.file),
+      scanInvoiceWithAI(req.file.buffer, req.file.mimetype)
+    ]);
+
+    if (!invoiceUrl && !extractedData) {
+      return res.status(503).json({
+        success: false,
+        message: 'Layanan GCP (Cloud Storage / Vertex AI) tidak tersedia atau kredensial belum dikonfigurasi di lingkungan ini.'
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: extractedData
+        ? 'Nota berhasil dipindai oleh Vertex AI.'
+        : 'Nota berhasil diunggah ke GCS, namun ekstraksi AI tidak menghasilkan data.',
+      data: {
+        invoice_url: invoiceUrl,
+        extracted_data: extractedData
+      }
+    });
+  } catch (error) {
+    console.error('[SCAN INVOICE ERROR]:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Gagal memproses pemindaian nota supplier.'
+    });
+  }
+}
+
 module.exports = {
   getStats,
   getAll,
   getById,
   create,
   update,
-  remove
+  remove,
+  scanInvoice
 };
